@@ -1,0 +1,80 @@
+name: crud-stack
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-appdb}
+      POSTGRES_USER: ${POSTGRES_USER:-appuser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-apppsecret}
+    volumes: 
+      - postgres_data:/var/lib/postgresql/data
+    networks: [appnet]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-appuser} -d ${POSTGRES_DB:-appdb}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  memcached:
+    image: memcached:1.6-alpine
+    command: ["-m", "64"]
+    networks: [appnet]
+
+
+  rabbitmq:
+    image: rabbitmq:3.12-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
+    ports:
+        - "5672:5672" # Management UI
+    volumes:
+        - rabbitmq_data:/var/lib/rabbitmq
+    networks: [appnet]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 30s
+      retries: 10
+      start_period: 30s
+  api:
+    build: ./api
+    env_file: [.env]
+    depends_on:
+      postgres: {condition: service_healthy}
+      memcached: {condition: service_started}
+      rabbitmq: {condition: service_healthy}
+    networks: [appnet]
+    expose:
+      - "8000"
+  worker:
+    build: ./worker
+    env_file: [.env]
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+    networks: [appnet]
+  web:
+    build: ./web
+    env_file: [.env]
+    depends_on:
+      api: {condition: service_started}
+    networks: [appnet]
+    ports:
+      - "80"
+  edge:
+    build: ./nginx
+    env_file: [.env]
+    depends_on:
+      web: {condition: service_started}
+      api: {condition: service_started}
+    networks: [appnet]
+    ports:
+      - "80:80"
+
+volumes: 
+  postgres_data:
+  rabbitmq_data:
+
+networks:
+  appnet:
+    driver: bridge
